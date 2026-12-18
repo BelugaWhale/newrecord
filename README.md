@@ -1,7 +1,7 @@
 # newrecord
 
 A light, free game recorder for League of Legends, made for Arena.
-It records every game on its own and marks your kills, deaths, assists and rounds on the timeline.
+It records every game on its own and marks your kills, ultimates, Flashes, close calls and rounds on the timeline.
 Then you can jump straight to the moments you want and cut clips.
 
 **[Download newrecord for Windows](https://github.com/BelugaWhale/newrecord/releases/latest/download/newrecord-setup.exe)**
@@ -10,17 +10,25 @@ Then you can jump straight to the moments you want and cut clips.
 
 - Records each League game from start to end: 1080p60, with separate audio tracks for the game, your desktop (Discord, music) and your microphone.
 - Marks kills, deaths, assists and Arena rounds (with the arena's name, who you fought, and whether you won). Click a marker to jump there.
+- Marks your ultimates and Flashes, one marker per cast, and your close calls: a fight you lived through under 10% health, or a kill you got nearly dead.
 - Replays the last 60 seconds while you're still in the game: press **Ctrl+F6**. **Ctrl+F3** bookmarks a moment.
 - Trims and saves clips.
-- Small files: on RTX 40 series cards it records AV1, about 40% smaller than usual at the same quality.
+- Small files: on RTX 40 series cards it records 10-bit AV1, about 45% smaller than Outplayed's recordings.
 - Keeps your library to a size you choose. The oldest games go to Recently deleted first, and favourites are never removed.
 - Shows the ArenaSweats overlay in replays if you use it.
-- Runs quietly in the tray and uses about 5% of one CPU core while recording.
+- Runs quietly in the tray and uses under 10% of one CPU core while recording.
+
+## Lighter than Outplayed
+
+![newrecord vs Outplayed: recordings 45% smaller, 10 times less RAM and 47 times less CPU with the app open](comparison.png)
+
+newrecord is written in Rust and records with your graphics card's video encoder. In the tray it uses about 10 MB of RAM; its window only runs while it's open.
 
 ## Requirements
 
 - Windows 10 or 11, 64-bit
 - An NVIDIA graphics card (GTX 900 series or newer) with a current driver. AV1 needs an RTX 40 series or newer; other cards record H.264.
+- Ultimate and Flash markers need a 16:9 screen and League's HUD Scale at 21 (Settings, Interface) for now. Other HUD sizes are coming; every other marker works at any size.
 
 ## Install
 
@@ -35,6 +43,7 @@ To uninstall, use Windows' **Installed apps**. Your recordings are kept.
 
 Everything stays on your PC. newrecord has no account, sends no data anywhere and has no ads.
 It reads League's own local game data (the same data the client shows you) to place its markers.
+For ultimate and Flash markers it looks at your ability icons in its own recording, and during a game it notes when you press R, D or F: only those three keys, only the time.
 It never touches the game's memory and draws nothing over the game.
 
 ---
