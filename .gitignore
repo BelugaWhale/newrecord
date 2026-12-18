@@ -1,0 +1,8 @@
+/target
+/design/assets/
+/design/mockups/
+*.mp4
+*.journal
+/app/gen/
+/target-alt/
+/target-*/

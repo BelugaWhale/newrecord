@@ -39,6 +39,18 @@ newrecord is written in Rust and records with your graphics card's video encoder
 Recordings go to `Videos\newrecord` (you can change this in Settings).
 To uninstall, use Windows' **Installed apps**. Your recordings are kept.
 
+## Source code
+
+newrecord is open-source under the [GNU General Public License v3](LICENSE). The code is all here:
+
+- `core`: recording (Windows screen capture, NVENC, audio) and the markers
+- `app`: the tray app (Tauri) and its web UI
+- `cli`: a command-line recorder for testing
+
+To build it you need Windows 10 or 11, Rust 1.86 or newer, and Node.js. Run `npx @tauri-apps/cli@2 build` in the `app` folder; the installer lands in `target\release\bundle\nsis`.
+
+The champion icons in `app/ui/assets/champions` belong to Riot Games. The fonts are under the SIL Open Font License (`app/ui/fonts/OFL.txt`).
+
 ## Privacy
 
 Everything stays on your PC. newrecord has no account, sends no data anywhere and has no ads.
