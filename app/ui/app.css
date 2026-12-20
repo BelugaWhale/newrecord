@@ -848,6 +848,8 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:12px;heigh
 .gv-bar .ibtn#gdel:hover{color:var(--c-red-hi)}
 /* ArenaSweats overlay iframe: a 1920x1080 page scaled onto the video picture; never takes the pointer */
 .player .p-ovl{position:absolute;left:0;top:0;width:1920px;height:1080px;border:0;background:transparent;color-scheme:normal;transform-origin:0 0;pointer-events:none;z-index:1}
+/* key presses: a canvas over the video picture */
+.player .p-keys{position:absolute;left:0;top:0;pointer-events:none;z-index:1}
 .player .p-round,.player .p-big{z-index:2}
 .player.ovl-on .p-round{display:none}
 /* the overlay switch: a pill at the header's top right, ARENASWEATS wordmark + "overlay" + a switch. Off, the
@@ -861,6 +863,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:12px;heigh
 .ovl-pill[aria-checked="true"] .sw{background:var(--c-red-hi)}
 .ovl-pill[aria-checked="true"] .sw::after{transform:translateX(13px);background:var(--c-white)}
 .ovl-pill[hidden]{display:none}
+#keysBtn{gap:8px}
 body[data-screen="game"] .toast{bottom:calc(var(--tl-h) + var(--ctrl-h) + 18px)}
 .menu .warn{padding:6px 10px 8px;color:var(--c-tx-3);font-size:var(--fs-xs);max-width:280px}
 @media (max-width:1100px){.set-grid{grid-template-columns:minmax(0,1fr)}}

@@ -24,11 +24,13 @@ pub struct SessionConfig {
     pub storage: crate::library::StorageConfig,
     /// Save ArenaSweats Desktop's stream-overlay state with each game (when Desktop is running).
     pub arenasweats_overlay: bool,
+    /// Save the ability and item key presses with each game (crate::keys).
+    pub key_presses: bool,
 }
 
 impl Default for SessionConfig {
     fn default() -> Self {
-        Self { root: PathBuf::from(r"E:\videos\League"), encoder: EncoderConfig::default(), audio: AudioConfig::default(), cursor: true, storage: Default::default(), arenasweats_overlay: true }
+        Self { root: PathBuf::from(r"E:\videos\League"), encoder: EncoderConfig::default(), audio: AudioConfig::default(), cursor: true, storage: Default::default(), arenasweats_overlay: true, key_presses: true }
     }
 }
 
@@ -255,24 +257,34 @@ fn record_game(cfg: &SessionConfig, window: WindowInfo, stop: &AtomicBool, statu
     tracker.mode = mode.clone();
     info!("game started ({mode}), recording to {}", out.display());
     // Keys are watched only during the game: Raw Input for the hotkeys while League has focus (it
-    // turns registered hotkeys off), and League's ultimate and summoner spell keys (default R, D, F)
-    // while the game has focus.
+    // turns registered hotkeys off), and League's ability and item keys while the game has focus.
     let _raw_input = crate::hotkeys::raw_input_on().map_err(|e| warn!("raw input: {e:#}")).ok();
-    let _ult_watch = {
-        let (c, game) = (controls.clone(), window.hwnd);
-        let [d, f] = crate::flash::KEYS;
-        crate::hotkeys::spawn_key_watch(vec![0x52, d, f], move |vk| {
-            if unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }.0 as isize == game {
-                if vk == 0x52 {
-                    c.ult_presses.lock().unwrap().push(now_hns());
-                } else {
-                    c.spell_presses.lock().unwrap().push((usize::from(vk == f), now_hns()));
+    let hud_fits = crate::ult::taps_placed_for_this_hud();
+    let mut keys = crate::keys::KeyLog::new(&folder, hud_fits);
+    let watch_keys = |keys: &crate::keys::KeyLog| {
+        let (c, game, b, log) = (controls.clone(), window.hwnd, keys.bindings.clone(), cfg.key_presses.then(|| keys.events()));
+        let vks = b.read().unwrap().keys();
+        crate::hotkeys::spawn_key_events(vks, move |e| {
+            if e.down {
+                if unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }.0 as isize != game {
+                    return;
+                }
+                match b.read().unwrap().slot(e.vk, e.mods) {
+                    Some(crate::keys::R) => c.ult_presses.lock().unwrap().push(e.t),
+                    Some(s @ (crate::keys::D | crate::keys::F)) => c.spell_presses.lock().unwrap().push((s - crate::keys::D, e.t)),
+                    _ => {}
                 }
             }
+            if let Some(l) = &log {
+                l.lock().unwrap().push(e);
+            }
         })
+        .map_err(|e| warn!("key watch: {e:#}"))
         .ok()
     };
+    let mut key_watch = watch_keys(&keys);
     let rec = Recording::start(RecordConfig { out: out.clone(), window: window.clone(), encoder: crate::nvenc::usable(cfg.encoder.clone()), cursor: cfg.cursor, audio: cfg.audio.clone() })?;
+    rec.stats.watch_icons.store(hud_fits && cfg.key_presses, SeqCst);
     // The League client knows the game's id while it runs; ask it in the background.
     let game_id: Arc<Mutex<Option<u64>>> = Arc::default();
     if mode == "CHERRY" {
@@ -306,7 +318,7 @@ fn record_game(cfg: &SessionConfig, window: WindowInfo, stop: &AtomicBool, statu
     let mut phase = crate::tap::PhaseTracker::default();
     let mut phases: Vec<(f64, crate::tap::Phase)> = Vec::new();
     // Ultimates: R presses (QPC), fresh R cooldowns found on the icon, and the casts matched to them.
-    let ult_taps = crate::ult::taps_placed_for_this_hud();
+    let ult_taps = hud_fits;
     let mut cooldowns = crate::ult::CooldownTracker::default();
     let mut ready = crate::ult::ReadyRuns::default();
     let mut matcher = crate::ult::CastMatcher::default();
@@ -393,6 +405,13 @@ fn record_game(cfg: &SessionConfig, window: WindowInfo, stop: &AtomicBool, statu
             }
         }
         let second = tick % 4 == 0;
+        if tick % 20 == 3 && keys.reload() {
+            drop(key_watch.take());
+            key_watch = watch_keys(&keys);
+        }
+        if start_hns != 0 && second && cfg.key_presses {
+            keys.step(now_hns(), start_hns, &rec.stats.jumps, false);
+        }
         if start_hns != 0 && identified && second {
             if let Ok(ev) = api.get(&format!("eventdata?eventID={}", tracker.next_event_id)) {
                 let c = clock;
@@ -526,6 +545,11 @@ fn record_game(cfg: &SessionConfig, window: WindowInfo, stop: &AtomicBool, statu
         v
     };
     overlay_stop.store(true, SeqCst);
+    drop(key_watch);
+    if cfg.key_presses && start_hns != 0 {
+        keys.step(now_hns(), start_hns, &rec.stats.jumps, true);
+        info!("{} key presses saved", keys.count);
+    }
     let path = rec.stop()?;
     let secs = |q: i64| (q - start_hns) as f64 / 1e7;
     presses.extend(controls.ult_presses.lock().unwrap().drain(..));

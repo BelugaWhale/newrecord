@@ -36,6 +36,8 @@ struct Settings {
     /// (AV1: CQ 35, 10-bit). AV1 and HEVC at constant quality use `EncoderConfig::compact`.
     cq: u8,
     cursor: bool,
+    /// Save the ability and item keys pressed in each game, to show on its replay.
+    key_presses: bool,
     /// Start (hidden, in the tray) when Windows starts, so no game is missed.
     autostart: bool,
 }
@@ -57,6 +59,7 @@ impl Default for Settings {
             codec: String::new(),
             cq: 0,
             cursor: true,
+            key_presses: true,
             autostart: true,
         }
     }
@@ -91,6 +94,7 @@ impl Settings {
         c.root = PathBuf::from(&self.root);
         c.storage = self.storage();
         c.cursor = self.cursor;
+        c.key_presses = self.key_presses;
         c.audio.mic = self.mic;
         c.audio.game = self.game;
         c.audio.desktop = self.desktop;
@@ -300,9 +304,15 @@ fn delete_forever(st: State<AppState>, folder: String) -> R<()> {
 }
 
 #[tauri::command]
-async fn make_clip(st: State<'_, AppState>, folder: String, from: f64, to: f64, name: String) -> R<Clip> {
+async fn make_clip(st: State<'_, AppState>, folder: String, from: f64, to: f64, name: String, keys: Option<newrecord_core::clip::KeyArt>) -> R<Clip> {
     let p = check_folder(&st, &folder)?;
-    tauri::async_runtime::spawn_blocking(move || library::make_clip(&p, from, to, &name)).await.map_err(err)?.map_err(err)
+    tauri::async_runtime::spawn_blocking(move || library::make_clip(&p, from, to, &name, keys.as_ref())).await.map_err(err)?.map_err(err)
+}
+
+/// The ability and item keys pressed in a game.
+#[tauri::command(async)]
+fn key_presses(st: State<AppState>, folder: String) -> R<Vec<newrecord_core::keys::Saved>> {
+    Ok(newrecord_core::keys::load(&check_folder(&st, &folder)?))
 }
 
 /// The player's position, so the overlay page (nrov://) answers with the state saved at that time.
@@ -654,6 +664,7 @@ fn main() {
             bookmark,
             toggle_hud,
             overlay_time,
+            key_presses,
             show_in_folder,
             get_settings,
             save_settings,

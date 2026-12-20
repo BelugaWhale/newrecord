@@ -122,6 +122,95 @@ impl Samples {
     }
 }
 
+/// A watched icon changing from one frame to the next.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Jump {
+    pub region: usize,
+    /// When the new look was on screen (QPC 100 ns).
+    pub t: i64,
+    /// Mean difference per channel, 0..255.
+    pub size: f32,
+    /// It went darker, after a quiet moment: what an icon does when its ability or item is used (it
+    /// greys out or fills blue). An icon that gets ready again flashes white, and one pressed while on
+    /// cooldown blinks lighter and back within 0.1 s.
+    pub used: bool,
+}
+
+/// Icon changes worth keeping, the last few seconds.
+#[derive(Default)]
+pub struct Jumps(Mutex<VecDeque<Jump>>);
+
+impl Jumps {
+    /// Smaller changes are the picture's own noise and cooldown numbers ticking.
+    const KEEP: f32 = 12.0;
+
+    fn push(&self, j: Jump) {
+        if j.size < Self::KEEP {
+            return;
+        }
+        let mut q = self.0.lock().unwrap();
+        q.push_back(j);
+        while q.len() > 2000 {
+            q.pop_front();
+        }
+    }
+
+    /// Changes newer than `after`, in time order.
+    pub fn since(&self, after: i64) -> Vec<Jump> {
+        self.0.lock().unwrap().iter().filter(|j| j.t > after).copied().collect()
+    }
+}
+
+/// The last look at each region as an 8 x 8 grid of mean colours, to tell a change from the look before.
+pub struct Looks(Vec<Look>);
+
+#[derive(Clone, Default)]
+struct Look {
+    grid: Option<[[u8; 3]; 64]>,
+    luma: f32,
+    /// When it last changed by `Jumps::KEEP` or more.
+    changed: i64,
+}
+
+/// An icon was quiet if it hadn't changed for this long (QPC 100 ns).
+const QUIET: i64 = 1_300_000;
+
+impl Looks {
+    pub fn new(n: usize) -> Self {
+        Self(vec![Look::default(); n])
+    }
+
+    /// Takes a new look at region `i` and compares it with the last one.
+    fn change(&mut self, i: usize, data: &[u8], at: usize, stride: usize, side: usize, t: i64) -> Jump {
+        let mut g = [[0u8; 3]; 64];
+        for (c, cell) in g.iter_mut().enumerate() {
+            let (cx, cy) = (c % 8, c / 8);
+            let (x0, x1) = (cx * side / 8, ((cx + 1) * side / 8).max(cx * side / 8 + 1));
+            let (y0, y1) = (cy * side / 8, ((cy + 1) * side / 8).max(cy * side / 8 + 1));
+            let mut sum = [0u32; 3];
+            for y in y0..y1 {
+                for px in data[at + y * stride + x0 * 4..at + y * stride + x1 * 4].chunks_exact(4) {
+                    (0..3).for_each(|k| sum[k] += px[k] as u32);
+                }
+            }
+            let n = ((x1 - x0) * (y1 - y0)) as u32;
+            *cell = sum.map(|s| (s / n) as u8);
+        }
+        let l = &mut self.0[i];
+        let d = l.grid.map_or(0, |old| old.iter().flatten().zip(g.iter().flatten()).map(|(a, b)| a.abs_diff(*b) as u32).sum::<u32>());
+        let size = d as f32 / 192.0;
+        // The pixels are blue, green, red.
+        let luma = g.iter().map(|c| c[0] as f32 * 0.114 + c[1] as f32 * 0.586 + c[2] as f32 * 0.3).sum::<f32>() / 64.0;
+        let used = luma < l.luma * 0.9 && t - l.changed > QUIET;
+        l.grid = Some(g);
+        l.luma = luma;
+        if size >= Jumps::KEEP {
+            l.changed = t;
+        }
+        Jump { region: i, t, size, used }
+    }
+}
+
 pub struct Tap {
     regions: Vec<Region>,
     /// Two CPU-readable textures used in turn, each holding every region side by side (region i
@@ -159,6 +248,20 @@ impl Tap {
     /// Queues a copy of each region from this frame and reads back the copies queued on the
     /// previous call (a frame later, so the GPU is never waited on). `out[i]` gets region i.
     pub fn sample(&mut self, gpu: &Gpu, src: &ID3D11Texture2D, w: u32, h: u32, t: i64, out: &[Samples]) {
+        self.read(gpu, src, w, h, t, |k, data, at, stride, side, tj| {
+            if let Some(o) = out.get(k) {
+                o.push(tj, measure(data, at, stride, side));
+            }
+        });
+    }
+
+    /// The same for how much each region changed since the last call.
+    pub fn changes(&mut self, gpu: &Gpu, src: &ID3D11Texture2D, w: u32, h: u32, t: i64, looks: &mut Looks, out: &Jumps) {
+        self.read(gpu, src, w, h, t, |k, data, at, stride, side, tj| out.push(looks.change(k, data, at, stride, side, tj)));
+    }
+
+    /// `f(region, pixels, offset, stride, side, frame time)` for each region.
+    fn read(&mut self, gpu: &Gpu, src: &ID3D11Texture2D, w: u32, h: u32, t: i64, mut f: impl FnMut(usize, &[u8], usize, usize, usize, i64)) {
         let i = self.next;
         self.next ^= 1;
         let j = i ^ 1;
@@ -178,9 +281,8 @@ impl Tap {
             // The rows of the texture (the last one only as wide as the regions).
             let len = ((SIZE - 1) * m.RowPitch) as usize + (SIZE * 4) as usize * self.regions.len();
             let data = std::slice::from_raw_parts(m.pData as *const u8, len);
-            for (k, out) in out.iter().enumerate().take(self.regions.len()) {
-                let sj = self.sides[j][k] as usize;
-                out.push(tj, measure(data, k * SIZE as usize * 4, m.RowPitch as usize, sj));
+            for (k, side) in self.sides[j].iter().enumerate() {
+                f(k, data, k * SIZE as usize * 4, m.RowPitch as usize, *side as usize, tj);
             }
             gpu.context.Unmap(&self.staging[j], 0);
         }
@@ -246,6 +348,26 @@ impl PhaseTracker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_change_is_seen_once() {
+        let (side, stride) = (30usize, 96 * 4);
+        let pic = |v: u8| vec![v; stride * 96];
+        let mut l = Looks::new(1);
+        let mut d = |p: &[u8], t: i64| {
+            let j = l.change(0, p, 0, stride, side, t * 10_000);
+            (j.size, j.used)
+        };
+        // Ready, used (darker), then ready again (lighter).
+        assert_eq!((d(&pic(100), 1000), d(&pic(100), 1016), d(&pic(40), 1033), d(&pic(40), 1050)), ((0.0, false), (0.0, false), (60.0, true), (0.0, false)));
+        assert_eq!(d(&pic(100), 3000), (60.0, false));
+        // Pressed on cooldown: a blink lighter and back is no use.
+        assert_eq!((d(&pic(150), 4000), d(&pic(100), 4050)), ((50.0, false), (50.0, false)));
+        // Smaller than the grid: still every cell has a pixel.
+        let mut l = Looks::new(1);
+        l.change(0, &pic(0), 0, stride, 4, 0);
+        assert_eq!(l.change(0, &pic(9), 0, stride, 4, 1).size, 9.0);
+    }
 
     #[test]
     fn phases_debounce() {

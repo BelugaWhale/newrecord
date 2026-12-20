@@ -35,7 +35,7 @@ pub fn arena_at(x: i64, y: i64) -> Option<&'static str> {
 }
 
 /// League's install folder, from the Riot Client's product settings (falls back to the default).
-fn install_dir() -> PathBuf {
+pub fn install_dir() -> PathBuf {
     let settings = r"C:\ProgramData\Riot Games\Metadata\league_of_legends.live\league_of_legends.live.product_settings.yaml";
     std::fs::read_to_string(settings)
         .ok()

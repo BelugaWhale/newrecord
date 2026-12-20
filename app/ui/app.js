@@ -20,6 +20,10 @@ const CFG = {
   /* ArenaSweats overlay on replays: the app's nrov protocol serves ArenaSweats Desktop's own OBS overlay page, laid out
      for a 1920x1080 canvas, and answers its /state polls with the state saved at overlay_time's position */
   overlay: {url: 'http://nrov.localhost/overlay.html', w: 1920, h: 1080, syncMs: 200, key: 'newrecord.overlay'},
+  /* key presses on replays: a key appears at the right end of the row when it goes down, solid red while held, then
+     lingers and fades; each new one moves the others left. Sizes are pixels of a 1920x1080 picture; the row sits in
+     the gap between League's item bar (its right edge is `left`) and the minimap. Times in seconds */
+  keys: {key: 'newrecord.keys', right: 1580, left: 1238, base: 1060, h: 54, gap: 5, font: 58, fade: 1.6, slide: .09, slant: 16},
   pollMs: 1000, pollRecMs: 250,        /* status poll; faster while the Recording screen shows live meters */
   /* ambient light: the game view's margins and glass bars glow with the current frame. A 64x36 copy is drawn about
      8 times a second while playing, each draw blended over the last (mix) so colour drifts instead of flickering.
@@ -107,7 +111,7 @@ function go(name){
   if (current === 'game' && name !== 'game') setPlaying(false);
   const gameView = (current === 'game') !== (name === 'game');
   current = name; document.body.dataset.screen = name;
-  if (gameView) syncOverlay(false);
+  if (gameView){ syncOverlay(false); syncKeys(); }
   SCREENS.forEach(s => $('#s-' + s).classList.toggle('on', s === name));
   $$('.rail button').forEach(b => b.dataset.go === name ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   $('#main').scrollTop = 0;
@@ -503,7 +507,7 @@ function openGame(id){
     $('#s-game').classList.remove('lit'); ambReset();
     vid.src = g.url; vid.playbackRate = st.speed; applyVolume();
     pvVid.src = g.url;   /* preload=metadata: no frames are fetched until the first hover asks for one */
-    syncOverlay(true);
+    syncOverlay(true); syncKeys();
     const first = EVENTS.find(e => e.type === 'kill');
     if (first){ const w = evWindow(first); st.inT = Math.max(0, first.s - w[0]); st.outT = Math.min(LEN, first.s + w[1]); st.src = `Kill window: ${w[0]} s before, ${w[1]} s after`; }
     else { st.inT = 0; st.outT = Math.min(LEN, 20); st.src = 'Custom'; }
@@ -514,7 +518,7 @@ function openGame(id){
 function closeGame(){
   G = null; vid.removeAttribute('src'); vid.load(); pvVid.removeAttribute('src'); pvVid.load();
   $('#s-game').classList.remove('lit');
-  syncOverlay(true);
+  syncOverlay(true); syncKeys();
   $('#s-game').classList.add('none');
 }
 
@@ -923,10 +927,13 @@ function syncOverlay(fresh){
 /* the page is laid out for 1920x1080: scale it onto the video's content rectangle (object-fit: contain letterboxing) */
 function placeOverlay(){
   const f = OV.frame; if (!f) return;
-  const W = vid.clientWidth, H = vid.clientHeight; if (!W || !H) return;
-  const vw = vid.videoWidth || 16, vh = vid.videoHeight || 9, k = Math.min(W / vw, H / vh);
-  const cw = vw * k, ch = vh * k, x = vid.offsetLeft + (W - cw) / 2, y = vid.offsetTop + (H - ch) / 2;
-  f.style.transform = `translate(${x}px,${y}px) scale(${cw / CFG.overlay.w},${ch / CFG.overlay.h})`;
+  const r = pictureRect(); if (!r) return;
+  f.style.transform = `translate(${r.x}px,${r.y}px) scale(${r.w / CFG.overlay.w},${r.h / CFG.overlay.h})`;
+}
+function pictureRect(){
+  const W = vid.clientWidth, H = vid.clientHeight; if (!W || !H) return null;
+  const vw = vid.videoWidth || 16, vh = vid.videoHeight || 9, k = Math.min(W / vw, H / vh), w = vw * k, h = vh * k;
+  return {x: vid.offsetLeft + (W - w) / 2, y: vid.offsetTop + (H - h) / 2, w, h};
 }
 function sendOverlayTime(){
   if (!OV.frame || !G) return;
@@ -942,6 +949,116 @@ vid.addEventListener('loadedmetadata', placeOverlay);
 new ResizeObserver(placeOverlay).observe(vid);
 document.addEventListener('fullscreenchange', () => requestAnimationFrame(placeOverlay));
 $('#ovlBtn').onclick = () => setOverlay(!OV.on);
+
+/* key presses: drawn on a canvas for each video frame as it is shown (requestVideoFrameCallback gives that frame's own
+   time), so a key lights up on the exact frame. What is drawn depends only on the time: seeking and pausing just work. */
+const KP = {on: localStorage.getItem(CFG.keys.key) !== '0', id: '', list: [], cv: null, cb: 0, clear: true};
+function setKeys(on){
+  KP.on = on;
+  try { localStorage.setItem(CFG.keys.key, on ? '1' : '0'); } catch (e){ /* private mode */ }
+  syncKeys();
+}
+async function syncKeys(){
+  const avail = !!(G && G.en.keys), show = avail && KP.on, b = $('#keysBtn');
+  b.hidden = !avail;
+  b.setAttribute('aria-checked', show);
+  b.title = (show ? 'Hide' : 'Show') + ' the keys you pressed (K)';
+  const live = show && current === 'game';
+  if (!live){
+    if (KP.cv){ vid.cancelVideoFrameCallback(KP.cb); KP.cv.remove(); KP.cv = null; }
+    return;
+  }
+  if (KP.id !== G.id){
+    const id = KP.id = G.id; KP.list = [];
+    try { const l = await invoke('key_presses', {folder: id}); if (KP.id === id) KP.list = l; }
+    catch (e){ if (KP.id === id) KP.id = ''; console.warn('key_presses:', errText(e)); }
+    await document.fonts.load(`900 ${CFG.keys.font}px "Big Shoulders Display"`).catch(() => {});
+    return syncKeys();
+  }
+  if (!KP.cv){
+    KP.cv = document.createElement('canvas'); KP.cv.className = 'p-keys'; KP.cv.setAttribute('aria-hidden', 'true');
+    vid.after(KP.cv);
+    const frame = (now, f) => { KP.cb = vid.requestVideoFrameCallback(frame); drawKeys(f.mediaTime); };
+    KP.cb = vid.requestVideoFrameCallback(frame);
+  }
+  placeKeys();
+}
+function placeKeys(){
+  const c = KP.cv; if (!c) return;
+  const r = pictureRect(); if (!r) return;
+  Object.assign(c.style, {left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px'});
+  c.width = Math.round(r.w * devicePixelRatio); c.height = Math.round(r.h * devicePixelRatio);
+  KP.clear = true;
+  drawKeys(vid.currentTime || 0);
+}
+/* the keys to show at time t, newest first: {key, down, alpha, x, w} in 1920x1080 pixels */
+function keysAt(list, t, width){
+  const C = CFG.keys, out = [];
+  let n = 0, hi = list.length, x = C.right;
+  while (n < hi){ const m = (n + hi) >> 1; if (list[m].t <= t) n = m + 1; else hi = m; }
+  for (let i = n - 1; i >= 0 && x > C.left; i--){
+    const p = list[i], w = width(p.key), down = t < p.up, age = Math.min(1, (t - p.t) / C.slide);
+    const fade = down ? 0 : Math.min(1, (t - p.up) / C.fade), at = x - w;
+    /* it fades as it nears League's item bar, too */
+    const alpha = (1 - fade * fade) * Math.min(1, Math.max(0, (at - C.left) / 24));
+    if (alpha > 0) out.push({key: p.key, down, alpha, x: at, w});
+    x -= (w + C.gap) * (1 - (1 - age) ** 3);
+  }
+  return out;
+}
+function drawKeys(t){
+  const c = KP.cv; if (!c || !c.width) return;
+  const g = c.getContext('2d'), k = c.width / 1920, now = keysAt(KP.list, t, keyWidth(g));
+  if (!now.length && KP.clear) return;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, c.width, c.height);
+  KP.clear = !now.length;
+  for (const p of now.reverse()) drawKey(g, p, k, 0, CFG.keys.base * k);   /* the newest on top */
+  g.globalAlpha = 1;
+}
+function keyWidth(g){
+  g.font = `900 ${CFG.keys.font}px "Big Shoulders Display"`;
+  return s => Math.max(46, Math.round(g.measureText(s).width) + 20);
+}
+/* one key; (x, y): where the row's foot is on the canvas, k: canvas pixels per pixel of a 1920x1080 picture */
+function drawKey(g, p, k, x, y){
+  const C = CFG.keys;
+  g.setTransform(k, 0, -Math.tan(C.slant * Math.PI / 180) * k, k, x, y);   /* y goes up from the row's foot */
+  g.font = `900 ${C.font}px "Big Shoulders Display"`; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+  const box = (d, fill) => { g.fillStyle = fill; g.fillRect(p.x + d, -C.h + d, p.w - 2 * d, C.h - 2 * d); };
+  g.globalAlpha = p.alpha;
+  box(-1.5, 'rgba(8,8,10,.6)');
+  if (p.down){ box(0, '#cb5044'); g.fillStyle = '#f3a598'; g.fillRect(p.x, -C.h, p.w, 2.5); }
+  else { box(0, 'rgba(38,22,23,.9)'); g.strokeStyle = '#cb5044'; g.lineWidth = 3; g.strokeRect(p.x + 1.5, -C.h + 1.5, p.w - 3, C.h - 3); }
+  g.fillStyle = '#fff';
+  g.fillText(p.key, p.x + p.w / 2, -(C.h - g.measureText('H').actualBoundingBoxAscent) / 2);
+}
+/* the keys of a clip for the recorder to draw in (core/src/clip.rs): a picture of each key, held and let go, and where
+   each one is in every frame. null when the switch is off or nothing was pressed */
+function keyArt(from, to){
+  if (!KP.on || !G || !G.en.keys || KP.id !== G.id || !vid.videoWidth) return null;
+  const C = CFG.keys, fps = 60, k = vid.videoWidth / 1920, pad = 3, even = v => 2 * Math.floor(v / 2);
+  const lean = Math.tan(C.slant * Math.PI / 180) * C.h, g = document.createElement('canvas').getContext('2d'), width = keyWidth(g);
+  const x0 = even(C.left * k) - 2, y0 = even((C.base - C.h - pad) * k) - 2;
+  const area = [x0, y0, even((C.right + lean + pad) * k) + 4 - x0, Math.min(even(vid.videoHeight), even((C.base + pad) * k) + 4) - y0];
+  const first = Math.floor(from * fps + 1e-3), n = Math.ceil(to * fps) - first, sprites = [], index = new Map(), rows = [];
+  for (let i = 0; i < n; i++) rows.push(keysAt(KP.list, (first + i) / fps, width).map(p => {
+    const id = p.key + (p.down ? '|1' : '|0');
+    if (!index.has(id)){
+      const c = document.createElement('canvas'), d = c.getContext('2d');
+      c.width = Math.ceil((p.w + lean + 2 * pad) * k); c.height = Math.ceil((C.h + 2 * pad) * k);
+      drawKey(d, {...p, x: pad, alpha: 1}, k, 0, (C.h + pad) * k);
+      const px = d.getImageData(0, 0, c.width, c.height).data; let s = '';
+      for (let j = 0; j < px.length; j += 8192) s += String.fromCharCode(...px.subarray(j, j + 8192));
+      index.set(id, sprites.length); sprites.push({w: c.width, h: c.height, rgba: btoa(s)});
+    }
+    return [index.get(id), (p.x - pad) * k - x0, (C.base - C.h - pad) * k - y0, +p.alpha.toFixed(3)];
+  }));
+  return sprites.length ? {area, sprites, first, fps, rows} : null;
+}
+vid.addEventListener('loadedmetadata', placeKeys);
+new ResizeObserver(placeKeys).observe(vid);
+$('#keysBtn').onclick = () => setKeys(!KP.on);
 
 /* audio tracks: the MP4 carries Mix, Game, Desktop and Mic; one plays at a time (WebView2 AudioVideoTracks) */
 function setupAudio(){
@@ -1003,9 +1120,9 @@ $('#mkClip').onclick = async () => {
   const name = `${G.champion || 'Clip'} ${fmt(from).replace(/:/g, '.')}-${fmt(to).replace(/:/g, '.')}`;
   b.disabled = true; toast('Saving the clip…', 60000);
   try {
-    const c = await invoke('make_clip', {folder: G.id, from, to, name});
+    const keys = keyArt(from, to), c = await invoke('make_clip', {folder: G.id, from, to, name, keys});
     (G.en.clips = G.en.clips || []).push(c); renderClips();
-    toast(`Clip saved: ${c.name} (${fmt(to - from)}, ${fmtBytes(c.size_bytes)}), in the game's clips folder.`, 4500);
+    toast(`Clip saved: ${c.name} (${fmt(to - from)}, ${fmtBytes(c.size_bytes)}), in the game's clips folder.` + (keys && !c.keys ? ' The keys could not be drawn into it on this PC.' : ''), 4500);
     setTrim(false);
   } catch (e){ toast('Could not save the clip: ' + errText(e), 5000); }
   finally { b.disabled = false; }
@@ -1059,7 +1176,7 @@ function renderRec(){
   $('#lastSaved').innerHTML = g
     ? `<div class="saved"><span class="caps">${esc(g.mode)} · ${esc(g.time)}</span><b>${esc(g.champion)}</b>${teamHTML(teamOf(g))}<div class="lines"><div><span>Length</span><span>${fmt(g.len)}</span></div><div><span>K/D/A</span><span>${g.kda.join('/')}</span></div><div><span>Size</span><span>${fmtBytes(g.bytes)}</span></div></div><button class="btn" data-open="${esc(g.id)}">${svg('i-play', 'i f')}Open replay</button></div>`
     : s.last_saved ? `<p class="note mono">${esc(s.last_saved)}</p>` : '<p class="note">Nothing saved since newrecord started.</p>';
-  $('#hotkeys').innerHTML = [['Replay HUD (last ' + (set.hud_seconds || 60) + ' s)', set.hud_key], ['Bookmark this moment', set.bookmark_key], ['Play / pause a replay', 'Space'], ['Previous / next event', ', .'], ['Trim a clip', 'T']]
+  $('#hotkeys').innerHTML = [['Replay HUD (last ' + (set.hud_seconds || 60) + ' s)', set.hud_key], ['Bookmark this moment', set.bookmark_key], ['Play / pause a replay', 'Space'], ['Previous / next event', ', .'], ['Trim a clip', 'T'], ['Show / hide key presses', 'K']]
     .map(([k, v]) => `<div class="hk"><span>${esc(k)}</span><span class="kbd">${v === ', .' ? '<b>,</b><b>.</b>' : kbd(v)}</span></div>`).join('');
 }
 $('#lastSaved').addEventListener('click', e => { const b = e.target.closest('[data-open]'); if (b) openGame(b.dataset.open); });
@@ -1123,7 +1240,7 @@ function schedulePoll(ms){
 /* =====================================================================================================
    SETTINGS
    ===================================================================================================== */
-const SET_NUM = ['quota_gb', 'keep_days', 'hud_seconds', 'bitrate_mbps'], SET_TXT = ['root', 'hud_key', 'bookmark_key'], SET_BOOL = ['mic', 'game', 'desktop', 'cursor', 'autostart'];
+const SET_NUM = ['quota_gb', 'keep_days', 'hud_seconds', 'bitrate_mbps'], SET_TXT = ['root', 'hud_key', 'bookmark_key'], SET_BOOL = ['mic', 'game', 'desktop', 'cursor', 'key_presses', 'autostart'];
 const CODECS = {h264: 'H.264', hevc: 'HEVC', av1: 'AV1'};
 /* not chosen yet: the app records AV1 where the GPU has it, else H.264 */
 const codecOf = s => (s && CODECS[s.codec]) ? s.codec : (s && s.hevc ? 'hevc' : (S.info && S.info.codecs.includes('av1') ? 'av1' : 'h264'));
@@ -1196,6 +1313,7 @@ document.addEventListener('keydown', e => {
   else if (k === 'e') $('#drawerBtn').click();
   else if (k === 't') setTrim(!st.trimming);
   else if (k === 'f') toggleFs();
+  else if (k === 'k' && !$('#keysBtn').hidden) setKeys(!KP.on);
   else if (/^[1-9]$/.test(e.key) && MK_KEYS[+e.key - 1]){ const t = MK_KEYS[+e.key - 1]; setShow(t, !st.show[t]); }
   else if (k === 'm') popMenu('mk');
   else if (e.key === 'Escape'){ if (anyMenuOpen()) popMenu(null); else if (st.trimming) setTrim(false); else setDrawer(false); }

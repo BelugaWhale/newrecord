@@ -98,6 +98,7 @@
         </div>
         <div class="sp"></div>
         <button class="ovl-pill" id="ovlBtn" role="switch" aria-checked="false" title="Show the ArenaSweats overlay as it was in this game" hidden><img src="assets/arenasweats-logo.png" alt="ArenaSweats"><span class="lbl">overlay</span><span class="sw" aria-hidden="true"></span></button>
+        <button class="ovl-pill" id="keysBtn" role="switch" aria-checked="false" title="Show the keys you pressed (K)" hidden><span>Keys</span><span class="kbd"><b>K</b></span><span class="sw" aria-hidden="true"></span></button>
         <button class="btn ghost" id="showfolder" title="Show in folder"><svg class="i"><use href="#i-folder"/></svg><span class="folder-txt">Show in folder</span></button>
         <button class="fav" id="gfav" aria-pressed="false" title="Mark as favourite"><svg class="i"><use href="#i-star"/></svg></button>
         <button class="ibtn" id="gdel" title="Move to Recently deleted" aria-label="Delete"><svg class="i"><use href="#i-trash"/></svg></button>
@@ -232,6 +233,7 @@
             <label class="field"><span>Bitrate</span><span class="num"><input type="number" name="bitrate_mbps" min="2" max="200" step="1"><small>Mbps</small></span></label>
             <div class="field"><span>Video format</span><div class="seg" id="codecSeg" role="group" aria-label="Video format"><button type="button" data-codec="h264" aria-pressed="false">H.264</button><button type="button" data-codec="hevc" aria-pressed="false">HEVC</button><button type="button" data-codec="av1" aria-pressed="false">AV1</button></div><small id="codecNote"></small></div>
             <div class="field row"><div><b>Mouse cursor</b><small>Draw the cursor into the video.</small></div><button type="button" class="switch" role="switch" data-k="cursor" aria-checked="false" aria-label="Mouse cursor"></button></div>
+            <div class="field row"><div><b>Key presses</b><small>Saves your ability and item keys, to show on the replay.</small></div><button type="button" class="switch" role="switch" data-k="key_presses" aria-checked="false" aria-label="Key presses"></button></div>
             <div class="field row"><div><b>Start with Windows</b><small>Waits in the tray, so no game is missed.</small></div><button type="button" class="switch" role="switch" data-k="autostart" aria-checked="false" aria-label="Start with Windows"></button></div>
           </div>
           <div class="card">

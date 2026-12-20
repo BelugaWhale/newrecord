@@ -35,6 +35,9 @@ pub struct Clip {
     pub name: String,
     pub path: PathBuf,
     pub size_bytes: u64,
+    /// Just saved with the key presses drawn in (not known for clips found on disk).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub keys: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -46,6 +49,8 @@ pub struct Entry {
     pub clips: Vec<Clip>,
     /// True when ArenaSweats' overlay was recorded with this match (overlay.jsonl).
     pub overlay: bool,
+    /// True when key presses were recorded with this match (keys.jsonl).
+    pub keys: bool,
     /// Unix seconds when it was moved to Recently deleted.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub deleted_at: Option<u64>,
@@ -82,13 +87,14 @@ fn load(folder: &Path) -> Option<Entry> {
             let p = e.path();
             if p.extension().map(|x| x.eq_ignore_ascii_case("mp4")).unwrap_or(false) {
                 let name = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                clips.push(Clip { name, size_bytes: file_len(&p), path: p });
+                clips.push(Clip { keys: false, name, size_bytes: file_len(&p), path: p });
             }
         }
     }
     clips.sort_by(|a, b| a.name.cmp(&b.name));
     let overlay = folder.join(crate::overlay::LOG_FILE).exists();
-    Some(Entry { folder: folder.to_path_buf(), info, video_bytes, clips, overlay, deleted_at: None, expires_at: None })
+    let keys = folder.join(crate::keys::FILE).exists();
+    Some(Entry { folder: folder.to_path_buf(), info, video_bytes, clips, overlay, keys, deleted_at: None, expires_at: None })
 }
 
 /// Matches in the library, newest first.
@@ -222,8 +228,9 @@ pub fn cleanup(root: &Path, cfg: &StorageConfig, keep: Option<&Path>) -> Cleanup
     c
 }
 
-/// Saves `from..to` seconds of a match as a clip in its clips folder (no re-encoding).
-pub fn make_clip(folder: &Path, from: f64, to: f64, name: &str) -> Result<Clip> {
+/// Saves `from..to` seconds of a match as a clip in its clips folder: copied as it is, or with the
+/// key presses drawn in, which encodes it again (a plain clip if this PC can't do that).
+pub fn make_clip(folder: &Path, from: f64, to: f64, name: &str, keys: Option<&crate::clip::KeyArt>) -> Result<Clip> {
     let info = read_match(folder)?;
     let dir = folder.join("clips");
     std::fs::create_dir_all(&dir)?;
@@ -235,8 +242,18 @@ pub fn make_clip(folder: &Path, from: f64, to: f64, name: &str) -> Result<Clip> 
         path = dir.join(format!("{base} ({n}).mp4"));
         n += 1;
     }
-    crate::mp4::cut(&folder.join(&info.video), &path, from, to)?;
-    Ok(Clip { name: path.file_stem().unwrap().to_string_lossy().into_owned(), size_bytes: file_len(&path), path })
+    let src = folder.join(&info.video);
+    let with_keys = keys.is_some_and(|k| match crate::clip::cut_with_keys(&src, &path, from, to, k) {
+        Ok(_) => true,
+        Err(e) => {
+            warn!("clip with key presses: {e:#}");
+            false
+        }
+    });
+    if !with_keys {
+        crate::mp4::cut(&src, &path, from, to)?;
+    }
+    Ok(Clip { keys: with_keys, name: path.file_stem().unwrap().to_string_lossy().into_owned(), size_bytes: file_len(&path), path })
 }
 
 #[cfg(test)]

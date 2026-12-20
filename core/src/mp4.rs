@@ -936,6 +936,91 @@ pub fn cut(src: &Path, dst: &Path, from: f64, to: f64) -> Result<f64> {
     Ok(to - from)
 }
 
+pub struct VideoInfo {
+    pub codec: Codec,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub secs: f64,
+    pub ten_bit: bool,
+}
+
+/// What is in the video track.
+pub fn video_info(path: &Path) -> Result<VideoInfo> {
+    let tracks = read_tracks(path)?;
+    let Some(t) = tracks.first() else { bail!("no video track") };
+    let TrackKind::Video { codec, width, height, codec_private } = &t.def.kind else { bail!("no video track") };
+    if t.samples.len() < 2 {
+        bail!("no video");
+    }
+    let secs = track_duration(t) as f64 / t.def.timescale as f64;
+    Ok(VideoInfo {
+        codec: *codec,
+        width: *width,
+        height: *height,
+        fps: ((t.samples.len() as f64 / secs).round() as u32).max(1),
+        secs,
+        // av1C: the high_bitdepth flag.
+        ten_bit: *codec == Codec::Av1 && codec_private.get(2).is_some_and(|b| b & 0x40 != 0),
+    })
+}
+
+/// Writes a clip with a new video track and the source's own sound.
+pub struct ClipWriter {
+    w: Mp4Writer,
+    reader: File,
+    /// The audio samples in time order: (seconds into the clip's data, track, dts, size, place in the source).
+    audio: std::iter::Peekable<std::vec::IntoIter<(f64, usize, i64, u32, u64)>>,
+    timescale: f64,
+    buf: Vec<u8>,
+}
+
+impl ClipWriter {
+    /// `video`: the new video track; its samples come through [`ClipWriter::video`].
+    pub fn create(src: &Path, dst: &Path, from: f64, to: f64, video: TrackDef) -> Result<Self> {
+        let timescale = video.timescale as f64;
+        let mut defs = vec![video];
+        let mut audio = Vec::new();
+        for t in read_tracks(src)?.iter().filter(|t| matches!(t.def.kind, TrackKind::Audio { .. })) {
+            let ts = t.def.timescale as f64;
+            let media = |secs: f64| (secs * ts).round() as i64 + t.def.start_offset;
+            let (a, b) = (media(from), media(to));
+            let Some(first) = t.samples.iter().rposition(|s| s.dts <= a) else { continue };
+            let Some(last) = t.samples.iter().rposition(|s| s.dts < b).filter(|l| *l >= first) else { continue };
+            let base = t.samples.dts(first);
+            let offs = sample_offsets(t);
+            for i in first..=last {
+                let s = t.samples.get(i);
+                audio.push(((s.dts - base) as f64 / ts, defs.len(), s.dts - base, s.size, offs[i]));
+            }
+            let mut def = t.def.clone();
+            def.start_offset = a - base;
+            defs.push(def);
+        }
+        audio.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+        Ok(Self { w: Mp4Writer::create(dst, defs)?, reader: File::open(src)?, audio: audio.into_iter().peekable(), timescale, buf: Vec::new() })
+    }
+
+    pub fn video(&mut self, data: &[u8], dts: i64, cts: i32, key: bool) -> Result<()> {
+        self.audio_until(dts as f64 / self.timescale)?;
+        self.w.write(0, data, dts, cts, key)
+    }
+
+    fn audio_until(&mut self, secs: f64) -> Result<()> {
+        while let Some((_, track, dts, size, at)) = self.audio.next_if(|a| a.0 < secs) {
+            self.buf.resize(size as usize, 0);
+            read_at(&self.reader, &mut self.buf, at)?;
+            self.w.write(track, &self.buf, dts, 0, true)?;
+        }
+        Ok(())
+    }
+
+    pub fn finish(mut self) -> Result<PathBuf> {
+        self.audio_until(f64::INFINITY)?;
+        self.w.finish()
+    }
+}
+
 // ---------- boxes ----------
 
 /// File type box. AV1 files also carry the av01 brand, as the AV1-in-ISOBMFF spec asks.

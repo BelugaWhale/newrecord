@@ -116,6 +116,9 @@ pub struct Stats {
     /// Measurements of HUD areas over time: [0] the R ability icon, [1] the Arena phase icon,
     /// [2] the R key label, [3] and [4] the D and F summoner spell icons.
     pub taps: [crate::tap::Samples; 5],
+    /// Changes of the ability and item icons, every frame (crate::keys), while `watch_icons` is set.
+    pub jumps: crate::tap::Jumps,
+    pub watch_icons: AtomicBool,
     /// Set by the session between Arena rounds: the encoder switches to `calm_quality`.
     pub calm: AtomicBool,
 }
@@ -271,6 +274,7 @@ fn video_thread(cfg: &RecordConfig, stats: &Stats, stop: &AtomicBool, tx: &Sende
     let mut enc = NvEncoder::new(&gpu, ec.clone())?;
     enc.attach_views(&gpu, &conv)?;
     let mut tap = crate::tap::Tap::new(&gpu, &[crate::tap::Region::R_ICON, crate::tap::Region::ARENA_PHASE, crate::tap::Region::R_KEY, crate::tap::Region::D_ICON, crate::tap::Region::F_ICON]).ok();
+    let mut icons = None;
     tx.send(Msg::VideoReady {
         codec_private: enc.codec_private().to_vec(),
         codec: ec.codec,
@@ -333,9 +337,17 @@ fn video_thread(cfg: &RecordConfig, stats: &Stats, stop: &AtomicBool, tx: &Sende
         if let Some(f) = frame {
             conv.convert(&gpu, &f.texture, f.width, f.height, &view)?;
             have_frame = true;
+            let shot = if f.time_hns > 0 { f.time_hns } else { now_hns() };
+            if stats.watch_icons.load(Relaxed) && f.width >= 64 && f.height >= 64 {
+                let regions = &crate::keys::ICONS;
+                let icons = icons.get_or_insert_with(|| crate::tap::Tap::new(&gpu, regions).ok().map(|t| (t, crate::tap::Looks::new(regions.len()))));
+                if let Some((tap, looks)) = icons.as_mut() {
+                    tap.changes(&gpu, &f.texture, f.width, f.height, shot, looks, &stats.jumps);
+                }
+            }
             if k % 2 == 0 && f.width >= 64 && f.height >= 64 {
                 if let Some(tap) = tap.as_mut() {
-                    tap.sample(&gpu, &f.texture, f.width, f.height, if f.time_hns > 0 { f.time_hns } else { now_hns() }, &stats.taps);
+                    tap.sample(&gpu, &f.texture, f.width, f.height, shot, &stats.taps);
                 }
             }
         } else if have_frame {

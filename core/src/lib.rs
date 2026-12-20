@@ -7,12 +7,14 @@
 pub mod aac;
 pub mod audio;
 pub mod capture;
+pub mod clip;
 pub mod closecall;
 pub mod d3d;
 pub mod events;
 pub mod flash;
 pub mod hotkeys;
 pub mod hud;
+pub mod keys;
 pub mod lcu;
 pub mod league;
 pub mod library;

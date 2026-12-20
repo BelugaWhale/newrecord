@@ -11,8 +11,6 @@ use crate::ult::{Cast, CastMatcher, CooldownTracker, Look, ReadyRuns, FILL};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// The summoner spell keys, D and F (virtual-key codes): key 0 and key 1 here.
-pub const KEYS: [u32; 2] = [0x44, 0x46];
 /// Flash shows its cooldown within this of the press (QPC 100 ns).
 const DELAY: i64 = 10_000_000;
 

@@ -1,12 +1,13 @@
 //! nrec: command-line test tool for the newrecord recording core.
 //!
 //!   nrec windows                         list windows (title, pid, size)
-//!   nrec record [--title TEXT] [--seconds N] [--out FILE] [--hevc | --av1] [--compact] [--bitrate KBPS] [--cq Q]
+//!   nrec record [--title TEXT | --pid N] [--icons] [--seconds N] [--out FILE] [--hevc | --av1] [--compact] [--bitrate KBPS] [--cq Q]
 //!               [--preset 1-7] [--bframes N] [--bref] [--lookahead N] [--no-saq] [--taq] [--multipass 0-2]
 //!               [--keyframe-secs N] [--calm-cq Q] [--10bit | --8bit]
 //!               [--fps N] [--height H] [--no-mic] [--no-mix] [--hud-at S [--snapshot FILE] [--hud-wait]]
 //!               [--perf [--perf-every S]]
-//!       Records the League game window (or the first window whose title contains TEXT). --cq switches to
+//!       Records the League game window (or the first window whose title contains TEXT, or of process N).
+//!       --icons also watches the ability and item icons every frame, as a game does. --cq switches to
 //!       constant quality with --bitrate as the peak cap. --compact starts from EncoderConfig::compact
 //!       (CQ 35, P2, 3 B-frames as references, temporal AQ, 2 s keyframes, AV1 10-bit, CQ +3 between
 //!       Arena rounds); later flags still override it. --calm-cq 0 turns the between-rounds step off.
@@ -173,11 +174,15 @@ fn main() -> Result<()> {
             }
         }
         Some("cut") => {
-            // nrec cut SRC FROM TO DST  (seconds)
+            // nrec cut SRC FROM TO DST [--keys ART.json]  (seconds; the art is what the player draws, core/src/clip.rs)
             let get = |i: usize| args.get(i).cloned().ok_or_else(|| anyhow!("usage: nrec cut SRC FROM TO DST"));
             let (src, from, to, dst) = (get(1)?, get(2)?.parse::<f64>()?, get(3)?.parse::<f64>()?, get(4)?);
             let t = Instant::now();
-            let d = newrecord_core::mp4::cut(&PathBuf::from(src), &PathBuf::from(&dst), from, to)?;
+            let (src, out) = (PathBuf::from(src), PathBuf::from(&dst));
+            let d = match arg(&args, "--keys") {
+                Some(k) => newrecord_core::clip::cut_with_keys(&src, &out, from, to, &newrecord_core::clip::KeyArt::from_file(&PathBuf::from(k))?)?,
+                None => newrecord_core::mp4::cut(&src, &out, from, to)?,
+            };
             println!("clip {dst}: {d:.3} s in {} ms", t.elapsed().as_millis());
         }
         Some("auto") => {
@@ -286,7 +291,9 @@ fn encoder_args(args: &[String]) -> EncoderConfig {
 }
 
 fn record(args: &[String]) -> Result<()> {
+    let pid = arg(args, "--pid").and_then(|s| s.parse::<u32>().ok());
     let window = match arg(args, "--title") {
+        None if pid.is_some() => league::list_windows().into_iter().find(|w| Some(w.pid) == pid).ok_or_else(|| anyhow!("no window of that process"))?,
         Some(t) => league::find_window_by_title(&t).ok_or_else(|| anyhow!("no window with title containing {t:?}"))?,
         None => league::find_game_window().ok_or_else(|| anyhow!("League game window not found (use --title)"))?,
     };
@@ -303,6 +310,9 @@ fn record(args: &[String]) -> Result<()> {
         r
     };
     let rec = Recording::start(RecordConfig { out, window, encoder: enc, cursor: true, audio })?;
+    let icons = args.iter().any(|a| a == "--icons");
+    rec.stats.watch_icons.store(icons, std::sync::atomic::Ordering::SeqCst);
+    let (mut last_jump, mut jumps, mut used) = (0i64, 0usize, 0usize);
     let mut hud: Option<newrecord_core::hud::Hud> = None;
     let started = Instant::now();
     let mut last = Instant::now();
@@ -344,6 +354,12 @@ fn record(args: &[String]) -> Result<()> {
         if last.elapsed() >= Duration::from_secs(2) {
             last = Instant::now();
             let s = &rec.stats;
+            for j in s.jumps.since(last_jump) {
+                (last_jump, jumps, used) = (j.t, jumps + 1, used + j.used as usize);
+            }
+            if icons {
+                eprintln!("  icon changes {jumps}, {used} of them an ability or item being used");
+            }
             eprintln!(
                 "  {:5.1} s  frames {} (repeated {}, late {})  audio blocks {}  {:.1} MB  peaks {:.2} {:.2} {:.2} {:.2}",
                 rec.elapsed(),

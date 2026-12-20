@@ -26,6 +26,7 @@ Then you can jump straight to the moments you want and cut clips.
 - Marks kills, deaths, assists and Arena rounds (with the arena's name, who you fought, and whether you won). Click a marker to jump there.
 - Marks your ultimates and Flashes, one marker per cast, and your close calls: a fight you lived through under 10% health, or a kill you got nearly dead.
 - Replays the last 60 seconds while you're still in the game: press **Ctrl+F6**. **Ctrl+F3** bookmarks a moment.
+- Shows the keys you pressed on replays and saved clips, with your own key binds: abilities, summoner spells, items and ward. One switch hides them.
 - Trims and saves clips.
 - Small files: on RTX 40 series cards it records 10-bit AV1, about 45% smaller than Outplayed's recordings.
 - Keeps your library to a size you choose. The oldest games go to Recently deleted first, and favourites are never removed.
@@ -69,7 +70,10 @@ The champion icons in `app/ui/assets/champions` belong to Riot Games. The fonts 
 
 Everything stays on your PC. newrecord has no account, sends no data anywhere and has no ads.
 It reads League's own local game data (the same data the client shows you) to place its markers.
-For ultimate and Flash markers it looks at your ability icons in its own recording, and during a game it notes when you press R, D or F: only those three keys, only the time.
+For ultimate and Flash markers, and to time your key presses, it looks at your ability and item icons in its own recording.
+During a game, while League is in front, it notes when you press your ability, summoner spell, item, ward, role and recall keys. It finds out which keys those are from League's own settings files.
+The presses are saved next to the recording, on your PC. Other keys are never saved, and it leaves out what you type in chat as well as it can tell.
+You can turn this off in Settings (Key presses). It then only notes your ultimate and summoner spell keys, for the markers.
 It never touches the game's memory and draws nothing over the game.
 
 ---
