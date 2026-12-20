@@ -6,6 +6,20 @@ Then you can jump straight to the moments you want and cut clips.
 
 **[Download newrecord for Windows](https://github.com/BelugaWhale/newrecord/releases/latest/download/newrecord-setup.exe)**
 
+<p align="center">
+  <a href="posters/records-every-game.jpg"><img src="posters/records-every-game.jpg" width="32%" alt="Records every game: the library with three recorded Arena games"></a>
+  <a href="posters/every-moment-marked.jpg"><img src="posters/every-moment-marked.jpg" width="32%" alt="Every moment, marked: the Markers menu over a replay and its timeline"></a>
+  <a href="posters/replay-last-60-seconds.jpg"><img src="posters/replay-last-60-seconds.jpg" width="32%" alt="Replay the last 60 seconds in game with Ctrl+F6, bookmark a moment with Ctrl+F3"></a>
+</p>
+
+<p align="center">
+  <a href="posters/arenasweats-overlay.jpg"><img src="posters/arenasweats-overlay.jpg" width="32%" alt="The ArenaSweats overlay on your clips, with its switch in the top bar"></a>
+  <a href="posters/smaller-files.jpg"><img src="posters/smaller-files.jpg" width="32%" alt="45% smaller files: 1.3 GB against 2.3 GB for Outplayed, one 25-minute game"></a>
+  <a href="posters/light-built-in-rust.jpg"><img src="posters/light-built-in-rust.jpg" width="32%" alt="Light, built in Rust: 10 times less RAM and 47 times less CPU than Outplayed with Overwolf"></a>
+</p>
+
+[See it all in one image](posters/showcase.jpg)
+
 ## What it does
 
 - Records each League game from start to end: 1080p60, with separate audio tracks for the game, your desktop (Discord, music) and your microphone.
