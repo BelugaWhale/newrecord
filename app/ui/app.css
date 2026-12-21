@@ -803,7 +803,9 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:12px;heigh
 .upd{display:flex;align-items:center;gap:10px;margin:14px 0 4px;padding:10px 10px 10px 16px;border-radius:var(--r-sm);border:1px solid var(--c-line-2);background:rgba(var(--rgb-ink),.6);color:var(--c-tx-2);font-size:var(--fs-sm);line-height:1.5}
 .upd[hidden]{display:none}
 .upd p{flex:1;margin:0}
-.upd b{color:var(--c-white)}
+.upd b,#aboutUpd b{color:var(--c-white)}
+#aboutUpd button{display:flex;margin-top:8px}
+.upd .btn:disabled,#aboutUpd .btn:disabled{opacity:.5;cursor:default}
 .card.about .note+.note{margin-top:10px}
 .seg button:disabled{opacity:.4;cursor:not-allowed;border-color:var(--c-line-2);color:var(--c-tx-3)}
 .rec-err{margin-top:14px;padding:10px 14px;border-radius:var(--r-sm);border:1px solid var(--c-red-line);background:var(--c-red-soft);color:var(--c-red-pale);font-size:var(--fs-sm)}

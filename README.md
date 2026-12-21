@@ -31,7 +31,7 @@ Then you can jump straight to the moments you want and cut clips.
 - Small files: on RTX 40 series cards it records 10-bit AV1, about 45% smaller than Outplayed's recordings.
 - Keeps your library to a size you choose. The oldest games go to Recently deleted first, and favourites are never removed.
 - Shows the ArenaSweats overlay in replays if you use it.
-- Tells you when a new version is out.
+- Tells you when a new version is out, and updates itself in one click.
 - Runs quietly in the tray and uses under 10% of one CPU core while recording.
 
 ## Lighter than Outplayed
@@ -72,7 +72,7 @@ The champion icons in `app/ui/assets/champions` belong to Riot Games. The fonts 
 ## Privacy
 
 Your recordings and key presses stay on your PC. newrecord has no account, sends nothing about you anywhere and has no ads.
-When you open its window, it asks GitHub for the newest version's number so it can tell you about updates. As with any website, GitHub sees your IP address.
+When you open its window, it asks GitHub for the newest version's number so it can tell you about updates, and it downloads the new version from there if you press Update app. As with any website, GitHub sees your IP address.
 It reads League's own local game data (the same data the client shows you) to place its markers.
 For ultimate and Flash markers, and to time your key presses, it looks at your ability and item icons in its own recording.
 During a game, while League is in front, it notes when you press your ability, summoner spell, item, ward, role and recall keys. It finds out which keys those are from League's own settings files.

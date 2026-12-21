@@ -1254,22 +1254,28 @@ function setCodec(c){
     + (S.info && S.info.av1_needs_extension ? ' AV1 needs Microsoft\'s free AV1 Video Extension (Microsoft Store).' : S.info && S.info.codecs.length && !canCodec('av1') ? ' AV1 needs an RTX 40, RX 7000, Intel Arc or newer.' : '');
 }
 $$('#codecSeg button').forEach(b => b.addEventListener('click', () => { setCodec(b.dataset.codec); $('#setNote').textContent = 'Not saved yet.'; }));
-/* A newer version: a line above the games ("Later" hides it for that version) and a button in Settings. */
+/* A newer version: a line above the games ("Later" hides it for that version) and one in Settings, each
+   with a button that updates in one go: newrecord closes, installs it and opens again. */
 async function loadUpdate(){
   let v; try { v = await invoke('update_check'); } catch (e){ return; }
   if (!v) return;
-  const later = 'newrecord.later', about = $('#aboutUpd');
+  const later = 'newrecord.later', bar = $('#upd'), about = $('#aboutUpd'), btns = [$('#updGo'), about.querySelector('button')];
+  const say = h => { $('#updText').innerHTML = h; about.querySelector('span').innerHTML = h; };
   const go = async () => {
-    try { await invoke('open_update'); } catch (e){ toast('Could not open your browser.', 5000); return; }
-    $('#updText').innerHTML = '<b>Your browser is downloading it.</b> Open the file to update. Your games and settings stay.';
-    $('#updGo').hidden = true; $('#updNo').textContent = 'OK'; $('#upd').hidden = false;
-    toast('Your browser is downloading the update. Open the file to install it.', 6000);
+    btns.forEach(b => { b.disabled = true; }); $('#updNo').hidden = true;
+    say(`<b>Updating to ${esc(v)}\u2026</b> newrecord closes and opens again by itself.`);
+    try { await invoke('update_app'); }
+    catch (e){
+      say(`<b>newrecord didn't update.</b> ${esc(String(e && e.message || e))}`);
+      btns.forEach(b => { b.disabled = false; }); $('#updNo').hidden = false;
+      /* a game is on: the same button again; anything else: the normal download */
+      if (!/game is on/.test(String(e))) btns.forEach(b => { b.textContent = 'Download it'; b.onclick = () => invoke('open_update').catch(() => toast('Could not open your browser.', 5000)); });
+    }
   };
-  $('#updText').innerHTML = `<b>newrecord ${esc(v)} is out.</b> You have ${esc(S.info ? S.info.version : 'an older version')}.`;
-  $('#upd').hidden = localStorage.getItem(later) === v;
-  about.hidden = false; about.firstElementChild.textContent = `Update to ${v}`;
-  $('#updGo').onclick = about.firstElementChild.onclick = go;
-  $('#updNo').onclick = () => { localStorage.setItem(later, v); $('#upd').hidden = true; };
+  say(`<b>newrecord ${esc(v)} is out.</b> You have ${esc(S.info ? S.info.version : 'an older version')}.`);
+  bar.hidden = localStorage.getItem(later) === v; about.hidden = false;
+  btns.forEach(b => { b.onclick = go; });
+  $('#updNo').onclick = () => { localStorage.setItem(later, v); bar.hidden = true; };
 }
 async function loadInfo(){
   try { S.info = await invoke('app_info'); } catch (e){ return; }

@@ -45,10 +45,10 @@ impl LocalApi {
         Ok(api)
     }
 
-    /// GitHub's public API, for the update check: a website like any other, its certificate checked.
-    pub(crate) fn github() -> Result<Self> {
-        let mut api = Self::open("api.github.com", 443, true, "/")?;
-        api.header = Some("Accept: application/vnd.github+json".encode_utf16().collect());
+    /// A website (GitHub, for updates): its certificate is checked, and only a good answer counts.
+    pub(crate) fn website(host: &str) -> Result<Self> {
+        let mut api = Self::open(host, 443, true, "/")?;
+        api.header = Some("Accept: */*".encode_utf16().collect());
         unsafe {
             let _ = WinHttpSetTimeouts(api.session, 5000, 5000, 5000, 10000);
         }

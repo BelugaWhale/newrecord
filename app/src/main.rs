@@ -5,6 +5,7 @@
 use newrecord_core::library::{self, Clip, Entry, StorageConfig, GIB};
 use newrecord_core::nvenc::{Codec, EncoderConfig, RateControl};
 use newrecord_core::session::{self, Controls, LiveStatus, SessionConfig};
+use newrecord_core::update;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
@@ -410,20 +411,23 @@ fn show_in_folder(path: String) -> R<()> {
     c.spawn().map(|_| ()).map_err(err)
 }
 
+/// The release to update to, if there is one, and when GitHub was asked.
+static UPDATE: Mutex<Option<(std::time::Instant, Option<update::Release>)>> = Mutex::new(None);
+
 /// The version to update to, if there is one. Asked when the window opens, at most every 6 hours.
 #[tauri::command]
 async fn update_check() -> Option<String> {
     tauri::async_runtime::spawn_blocking(|| {
-        static LAST: Mutex<Option<(std::time::Instant, Option<String>)>> = Mutex::new(None);
-        let mut last = LAST.lock().unwrap();
-        if let Some((_, v)) = last.as_ref().filter(|(t, _)| t.elapsed() < Duration::from_secs(6 * 3600)) {
-            return v.clone();
+        let mut last = UPDATE.lock().unwrap();
+        if let Some((_, r)) = last.as_ref().filter(|(t, _)| t.elapsed() < Duration::from_secs(6 * 3600)) {
+            return r.as_ref().map(|r| r.version.clone());
         }
         // A test copy can pretend to be an older version.
         let mine = profile().and_then(|_| std::env::var("NEWRECORD_AS_VERSION").ok()).unwrap_or_else(|| env!("CARGO_PKG_VERSION").into());
-        match newrecord_core::update::newer_than(&mine) {
-            Ok(v) => {
-                *last = Some((std::time::Instant::now(), v.clone()));
+        match update::newer_than(&mine) {
+            Ok(r) => {
+                let v = r.as_ref().map(|r| r.version.clone());
+                *last = Some((std::time::Instant::now(), r));
                 v
             }
             Err(e) => {
@@ -436,7 +440,34 @@ async fn update_check() -> Option<String> {
     .unwrap_or(None)
 }
 
-/// Downloads the latest installer in the user's browser.
+/// Updates in one go: downloads the installer, closes newrecord and installs; the installer opens the
+/// new version. Not while a game is on.
+#[tauri::command]
+async fn update_app(app: tauri::AppHandle) -> R<()> {
+    let busy = || app.state::<AppState>().status.lock().unwrap().state != "idle";
+    const LATER: &str = "A game is on. Update when it's over.";
+    if busy() {
+        return Err(LATER.into());
+    }
+    let r = UPDATE.lock().unwrap().as_ref().and_then(|(_, r)| r.clone()).ok_or("There is no update.")?;
+    let version = r.version.clone();
+    let file = tauri::async_runtime::spawn_blocking(move || update::download(&r)).await.map_err(|e| e.to_string())?.map_err(|e| {
+        log::warn!("update: {e:#}");
+        format!("{e:#}")
+    })?;
+    if busy() {
+        return Err(LATER.into());
+    }
+    log::info!("updating to {version}: {} {}", file.display(), update::INSTALL.join(" "));
+    if profile().is_some() {
+        return Ok(()); // a test copy installs nothing
+    }
+    std::process::Command::new(&file).args(update::INSTALL).spawn().map_err(|e| format!("could not start the installer: {e}"))?;
+    app.exit(0);
+    Ok(())
+}
+
+/// The latest installer in the user's browser, for when updating here fails.
 #[tauri::command]
 fn open_update() -> R<()> {
     if profile().is_some() {
@@ -444,7 +475,7 @@ fn open_update() -> R<()> {
     }
     use windows::core::{w, HSTRING};
     use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
-    let r = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(newrecord_core::update::DOWNLOAD), None, None, SW_SHOWNORMAL) };
+    let r = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(update::DOWNLOAD), None, None, SW_SHOWNORMAL) };
     // Above 32 means it opened.
     if r.0 as usize > 32 { Ok(()) } else { Err(format!("could not open the browser ({})", r.0 as usize)) }
 }
@@ -709,6 +740,7 @@ fn main() {
             save_settings,
             app_info,
             update_check,
+            update_app,
             open_update
         ])
         .setup(move |app| {
