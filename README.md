@@ -31,6 +31,7 @@ Then you can jump straight to the moments you want and cut clips.
 - Small files: on RTX 40 series cards it records 10-bit AV1, about 45% smaller than Outplayed's recordings.
 - Keeps your library to a size you choose. The oldest games go to Recently deleted first, and favourites are never removed.
 - Shows the ArenaSweats overlay in replays if you use it.
+- Tells you when a new version is out.
 - Runs quietly in the tray and uses under 10% of one CPU core while recording.
 
 ## Lighter than Outplayed
@@ -42,7 +43,9 @@ newrecord is written in Rust and records with your graphics card's video encoder
 ## Requirements
 
 - Windows 10 or 11, 64-bit
-- An NVIDIA graphics card (GTX 900 series or newer) with a current driver. AV1 needs an RTX 40 series or newer; other cards record H.264.
+- A graphics card with a current driver:
+  - NVIDIA: GTX 900 series or newer. AV1 needs an RTX 40 series or newer; older cards record H.264.
+  - AMD and Intel (Arc too): new in 0.1.5 and not yet tested on a real AMD or Intel card. newrecord tries the card's encoder when it starts and tells you if it can't record. If you try one, please [say how it went](https://github.com/BelugaWhale/newrecord/issues).
 - Ultimate and Flash markers need a 16:9 screen and League's HUD Scale at 21 (Settings, Interface) for now. Other HUD sizes are coming; every other marker works at any size.
 
 ## Install
@@ -58,7 +61,7 @@ To uninstall, use Windows' **Installed apps**. Your recordings are kept.
 
 newrecord is open-source under the [GNU General Public License v3](LICENSE). The code is all here:
 
-- `core`: recording (Windows screen capture, NVENC, audio) and the markers
+- `core`: recording (Windows screen capture, NVENC or Windows' own encoder, audio) and the markers
 - `app`: the tray app (Tauri) and its web UI
 - `cli`: a command-line recorder for testing
 
@@ -68,7 +71,8 @@ The champion icons in `app/ui/assets/champions` belong to Riot Games. The fonts 
 
 ## Privacy
 
-Everything stays on your PC. newrecord has no account, sends no data anywhere and has no ads.
+Your recordings and key presses stay on your PC. newrecord has no account, sends nothing about you anywhere and has no ads.
+When you open its window, it asks GitHub for the newest version's number so it can tell you about updates. As with any website, GitHub sees your IP address.
 It reads League's own local game data (the same data the client shows you) to place its markers.
 For ultimate and Flash markers, and to time your key presses, it looks at your ability and item icons in its own recording.
 During a game, while League is in front, it notes when you press your ability, summoner spell, item, ward, role and recall keys. It finds out which keys those are from League's own settings files.

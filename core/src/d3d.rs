@@ -17,31 +17,61 @@ pub struct Gpu {
     pub adapter_name: String,
 }
 
+/// A graphics card.
+pub struct Adapter {
+    adapter: IDXGIAdapter1,
+    pub name: String,
+    vendor: u32,
+    pub luid: i64,
+}
+
+impl Adapter {
+    pub fn nvidia(&self) -> bool {
+        self.vendor == 0x10DE
+    }
+}
+
 impl Gpu {
-    /// Creates a device on the NVIDIA adapter if there is one (NVENC needs it), else the default adapter.
-    pub fn new() -> Result<Self> {
+    /// The PC's graphics cards: NVIDIA first (NVENC), then the fastest, as Windows ranks them.
+    pub fn adapters() -> Result<Vec<Adapter>> {
         unsafe {
             let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
-            let mut chosen: Option<(IDXGIAdapter1, String)> = None;
-            let mut i = 0;
-            while let Ok(a) = factory.EnumAdapters1(i) {
-                i += 1;
-                let d = a.GetDesc1()?;
+            let ranked = factory.cast::<IDXGIFactory6>().ok();
+            let mut all = Vec::new();
+            for i in 0.. {
+                let a: windows::core::Result<IDXGIAdapter1> = match &ranked {
+                    Some(f) => f.EnumAdapterByGpuPreference(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE),
+                    None => factory.EnumAdapters1(i),
+                };
+                let Ok(adapter) = a else { break };
+                let d = adapter.GetDesc1()?;
+                if d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
+                    continue;
+                }
                 let name = String::from_utf16_lossy(&d.Description).trim_end_matches('\0').to_string();
-                if d.VendorId == 0x10DE {
-                    chosen = Some((a, name));
-                    break;
-                }
-                if chosen.is_none() && (d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) == 0 {
-                    chosen = Some((a, name));
-                }
+                all.push(Adapter { adapter, name, vendor: d.VendorId, luid: (d.AdapterLuid.HighPart as i64) << 32 | d.AdapterLuid.LowPart as i64 });
             }
-            let (adapter, adapter_name) = chosen.ok_or_else(|| anyhow!("no GPU adapter found"))?;
+            all.sort_by_key(|a| !a.nvidia());
+            Ok(all)
+        }
+    }
+
+    /// Creates a device on the graphics card this PC records with (`encoder::support`), else the first.
+    pub fn new() -> Result<Self> {
+        let luid = crate::encoder::support().luid;
+        let all = Self::adapters()?;
+        let a = all.iter().find(|a| Some(a.luid) == luid).or(all.first()).ok_or_else(|| anyhow!("no GPU adapter found"))?;
+        Self::on(a)
+    }
+
+    pub fn on(a: &Adapter) -> Result<Self> {
+        unsafe {
+            let (adapter, adapter_name) = (&a.adapter, a.name.clone());
             let mut device = None;
             let mut context = None;
             let levels = [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0];
             D3D11CreateDevice(
-                &adapter,
+                adapter,
                 D3D_DRIVER_TYPE_UNKNOWN,
                 HMODULE::default(),
                 D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
@@ -64,6 +94,15 @@ impl Gpu {
     }
 
     pub fn create_nv12(&self, w: u32, h: u32) -> Result<ID3D11Texture2D> {
+        self.nv12(w, h, D3D11_BIND_RENDER_TARGET)
+    }
+
+    /// One that other devices' encoders read too (AMD, Intel).
+    pub fn create_nv12_shared(&self, w: u32, h: u32) -> Result<ID3D11Texture2D> {
+        self.nv12(w, h, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE)
+    }
+
+    fn nv12(&self, w: u32, h: u32, bind: D3D11_BIND_FLAG) -> Result<ID3D11Texture2D> {
         let desc = D3D11_TEXTURE2D_DESC {
             Width: w,
             Height: h,
@@ -72,7 +111,7 @@ impl Gpu {
             Format: DXGI_FORMAT_NV12,
             SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
             Usage: D3D11_USAGE_DEFAULT,
-            BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
+            BindFlags: bind.0 as u32,
             CPUAccessFlags: 0,
             MiscFlags: 0,
         };

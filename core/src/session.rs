@@ -283,7 +283,7 @@ fn record_game(cfg: &SessionConfig, window: WindowInfo, stop: &AtomicBool, statu
         .ok()
     };
     let mut key_watch = watch_keys(&keys);
-    let rec = Recording::start(RecordConfig { out: out.clone(), window: window.clone(), encoder: crate::nvenc::usable(cfg.encoder.clone()), cursor: cfg.cursor, audio: cfg.audio.clone() })?;
+    let rec = Recording::start(RecordConfig { out: out.clone(), window: window.clone(), encoder: crate::encoder::usable(cfg.encoder.clone()), cursor: cfg.cursor, audio: cfg.audio.clone() })?;
     rec.stats.watch_icons.store(hud_fits && cfg.key_presses, SeqCst);
     // The League client knows the game's id while it runs; ask it in the background.
     let game_id: Arc<Mutex<Option<u64>>> = Arc::default();

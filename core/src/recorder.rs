@@ -7,7 +7,8 @@ use crate::capture::WindowCapture;
 use crate::d3d::{Converter, Gpu};
 use crate::league::WindowInfo;
 use crate::mp4::{aac_lc_asc, Mp4Writer, Snapshot, TrackDef, TrackKind};
-use crate::nvenc::{Codec, EncoderConfig, NvEncoder, Packet, RateControl};
+use crate::encoder::Encoder;
+use crate::nvenc::{Codec, EncoderConfig, Packet, RateControl};
 use crate::util::now_hns;
 use anyhow::{anyhow, Context, Result};
 use log::{info, warn};
@@ -271,7 +272,8 @@ fn video_thread(cfg: &RecordConfig, stats: &Stats, stop: &AtomicBool, tx: &Sende
         std::thread::sleep(std::time::Duration::from_millis(5));
     };
     let mut conv = Converter::new(&gpu, first.width, first.height, ec.width, ec.height)?;
-    let mut enc = NvEncoder::new(&gpu, ec.clone())?;
+    let mut enc = Encoder::new(&gpu, ec)?;
+    let ec = enc.config().clone();
     enc.attach_views(&gpu, &conv)?;
     let mut tap = crate::tap::Tap::new(&gpu, &[crate::tap::Region::R_ICON, crate::tap::Region::ARENA_PHASE, crate::tap::Region::R_KEY, crate::tap::Region::D_ICON, crate::tap::Region::F_ICON]).ok();
     let mut icons = None;
@@ -650,14 +652,18 @@ fn mux_thread(cfg: RecordConfig, tracks: Vec<Track>, rx: Receiver<Msg>, stats: A
 }
 
 /// Test path for encoder tuning: encodes raw NV12 frames (`cfg.width` x `cfg.height`, e.g. piped from
-/// `ffmpeg -f rawvideo -pix_fmt nv12 -`) with the recorder's own NVENC settings into a video-only MP4,
+/// `ffmpeg -f rawvideo -pix_fmt nv12 -`) with the recorder's own encoder settings into a video-only MP4,
 /// frame for frame, so the result can be scored against the source. `quality` switches the
 /// constant-quality target at given frames ((frame, CQ), sorted). Returns the frame count.
 pub fn encode_raw(input: &mut impl std::io::Read, cfg: EncoderConfig, out: &std::path::Path, quality: &[(i64, u8)]) -> Result<u64> {
     use windows::Win32::Graphics::Direct3D11::*;
     use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_NV12, DXGI_SAMPLE_DESC};
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
     let gpu = Gpu::new()?;
-    let mut enc = NvEncoder::new(&gpu, cfg.clone())?;
+    let mut enc = Encoder::new(&gpu, cfg)?;
+    let cfg = enc.config().clone();
     let (w, h) = (cfg.width as usize, cfg.height as usize);
     let desc = D3D11_TEXTURE2D_DESC {
         Width: cfg.width,

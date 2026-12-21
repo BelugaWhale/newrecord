@@ -249,52 +249,6 @@ macro_rules! f {
     };
 }
 
-/// What this PC can record with: the GPU and the codecs its NVIDIA encoder offers.
-#[derive(Clone, Debug, Default, serde::Serialize)]
-pub struct Support {
-    pub gpu: String,
-    /// Settings names ("h264", "hevc", "av1"); empty when there is no usable NVIDIA encoder.
-    pub codecs: Vec<&'static str>,
-    /// Why recording can't work here (no NVIDIA GPU, driver too old).
-    pub error: Option<String>,
-    /// The GPU encodes AV1 but Windows can't play it (no AV1 Video Extension), so AV1 is left out.
-    pub av1_needs_extension: bool,
-}
-
-/// Checked once per run: it opens a short NVENC session.
-pub fn support() -> Support {
-    static S: std::sync::OnceLock<Support> = std::sync::OnceLock::new();
-    S.get_or_init(|| {
-        let gpu = match Gpu::new() {
-            Ok(g) => g,
-            Err(e) => return Support { error: Some(format!("{e:#}")), ..Default::default() },
-        };
-        match unsafe { encode_codecs(&gpu) } {
-            Ok(mut c) => {
-                // The replay HUD plays recordings through Windows (Media Foundation).
-                let av1_needs_extension = c.contains(&Codec::Av1) && !crate::hud::can_play_av1();
-                if av1_needs_extension {
-                    c.retain(|&c| c != Codec::Av1);
-                }
-                Support { gpu: gpu.adapter_name.clone(), codecs: c.iter().map(|c| c.key()).collect(), error: None, av1_needs_extension }
-            }
-            Err(e) => Support { gpu: gpu.adapter_name.clone(), codecs: Vec::new(), error: Some(format!("{e:#}")), av1_needs_extension: false },
-        }
-    })
-    .clone()
-}
-
-/// `cfg` if this GPU can encode its codec, else H.264 at the same size and bitrate (AV1 needs an
-/// RTX 40 or newer, HEVC a GTX 900 or newer).
-pub fn usable(cfg: EncoderConfig) -> EncoderConfig {
-    let s = support();
-    if s.codecs.is_empty() || s.codecs.contains(&cfg.codec.key()) || cfg.codec == Codec::H264 {
-        return cfg;
-    }
-    log::warn!("{} can't record {}; recording H.264", s.gpu, cfg.codec.name());
-    EncoderConfig { codec: Codec::H264, width: cfg.width, height: cfg.height, fps: cfg.fps, bitrate_kbps: cfg.bitrate_kbps, ..EncoderConfig::default() }
-}
-
 unsafe fn open_session(gpu: &Gpu) -> Result<(NV_ENCODE_API_FUNCTION_LIST, *mut c_void, HMODULE)> {
     let lib = LoadLibraryW(w!("nvEncodeAPI64.dll")).map_err(|e| anyhow!("NVIDIA encoder not available (nvEncodeAPI64.dll): {e}"))?;
     let create = GetProcAddress(lib, s!("NvEncodeAPICreateInstance")).ok_or_else(|| anyhow!("NvEncodeAPICreateInstance missing"))?;
@@ -311,6 +265,11 @@ unsafe fn open_session(gpu: &Gpu) -> Result<(NV_ENCODE_API_FUNCTION_LIST, *mut c
     let open_fn = api.nvEncOpenEncodeSessionEx.ok_or_else(|| anyhow!("no open session"))?;
     check(open_fn(&mut open, &mut enc), "open session")?;
     Ok((api, enc, lib))
+}
+
+/// The codecs this GPU's NVIDIA encoder offers (opens a short session).
+pub fn codecs(gpu: &Gpu) -> Result<Vec<Codec>> {
+    unsafe { encode_codecs(gpu) }
 }
 
 unsafe fn encode_codecs(gpu: &Gpu) -> Result<Vec<Codec>> {
@@ -508,11 +467,7 @@ impl NvEncoder {
         sp.outSPSPPSPayloadSize = &mut out_size;
         check(f!(self, nvEncGetSequenceParams)(self.enc, &mut sp), "sequence params")?;
         buf.truncate(out_size as usize);
-        self.codec_private = match cfg.codec {
-            Codec::H264 => avcc_from_annexb(&buf)?,
-            Codec::Hevc => hvcc_from_annexb(&buf)?,
-            Codec::Av1 => av1c_from_obus(&buf)?,
-        };
+        self.codec_private = stream_headers(cfg.codec, &buf)?;
         Ok(())
     }
 
@@ -751,6 +706,15 @@ pub fn annexb_to_lp(data: &[u8], codec: Codec) -> Vec<u8> {
         out.extend_from_slice(nal);
     }
     out
+}
+
+/// The MP4 sample description's codec data, from a stream's parameter sets or its first keyframe.
+pub fn stream_headers(codec: Codec, data: &[u8]) -> Result<Vec<u8>> {
+    match codec {
+        Codec::H264 => avcc_from_annexb(data),
+        Codec::Hevc => hvcc_from_annexb(data),
+        Codec::Av1 => av1c_from_obus(data),
+    }
 }
 
 fn avcc_from_annexb(data: &[u8]) -> Result<Vec<u8>> {

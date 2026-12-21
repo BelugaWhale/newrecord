@@ -103,8 +103,8 @@ impl Settings {
             "hevc" => Codec::Hevc,
             "h264" => Codec::H264,
             _ if self.hevc => Codec::Hevc,
-            // Not chosen: AV1 where the GPU has it (RTX 40 and newer), else H.264.
-            _ if newrecord_core::nvenc::support().codecs.contains(&"av1") => Codec::Av1,
+            // Not chosen: AV1 where the GPU has it (RTX 40, RX 7000, Intel Arc and newer), else H.264.
+            _ if newrecord_core::encoder::support().codecs.contains(&"av1") => Codec::Av1,
             _ => Codec::H264,
         };
         // AV1 always runs at constant quality: 10-bit CQ 35 keeps today's quality (H.264 12 Mb/s)
@@ -410,18 +410,57 @@ fn show_in_folder(path: String) -> R<()> {
     c.spawn().map(|_| ()).map_err(err)
 }
 
+/// The version to update to, if there is one. Asked when the window opens, at most every 6 hours.
+#[tauri::command]
+async fn update_check() -> Option<String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        static LAST: Mutex<Option<(std::time::Instant, Option<String>)>> = Mutex::new(None);
+        let mut last = LAST.lock().unwrap();
+        if let Some((_, v)) = last.as_ref().filter(|(t, _)| t.elapsed() < Duration::from_secs(6 * 3600)) {
+            return v.clone();
+        }
+        // A test copy can pretend to be an older version.
+        let mine = profile().and_then(|_| std::env::var("NEWRECORD_AS_VERSION").ok()).unwrap_or_else(|| env!("CARGO_PKG_VERSION").into());
+        match newrecord_core::update::newer_than(&mine) {
+            Ok(v) => {
+                *last = Some((std::time::Instant::now(), v.clone()));
+                v
+            }
+            Err(e) => {
+                log::info!("update check: {e:#}");
+                None
+            }
+        }
+    })
+    .await
+    .unwrap_or(None)
+}
+
+/// Downloads the latest installer in the user's browser.
+#[tauri::command]
+fn open_update() -> R<()> {
+    if profile().is_some() {
+        return Ok(()); // a test copy opens nothing on the user's screen
+    }
+    use windows::core::{w, HSTRING};
+    use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    let r = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(newrecord_core::update::DOWNLOAD), None, None, SW_SHOWNORMAL) };
+    // Above 32 means it opened.
+    if r.0 as usize > 32 { Ok(()) } else { Err(format!("could not open the browser ({})", r.0 as usize)) }
+}
+
 #[derive(Serialize)]
 struct AppInfo {
     version: &'static str,
     /// The GPU and the formats it can record.
     #[serde(flatten)]
-    support: newrecord_core::nvenc::Support,
+    support: newrecord_core::encoder::Support,
 }
 
 /// Version and what this PC can record (the GPU check runs once, off the UI thread).
 #[tauri::command]
 async fn app_info() -> AppInfo {
-    let support = tauri::async_runtime::spawn_blocking(newrecord_core::nvenc::support).await.unwrap_or_default();
+    let support = tauri::async_runtime::spawn_blocking(newrecord_core::encoder::support).await.unwrap_or_default();
     AppInfo { version: env!("CARGO_PKG_VERSION"), support }
 }
 
@@ -668,7 +707,9 @@ fn main() {
             show_in_folder,
             get_settings,
             save_settings,
-            app_info
+            app_info,
+            update_check,
+            open_update
         ])
         .setup(move |app| {
             listen_for_show(app.handle().clone());
@@ -696,9 +737,9 @@ fn main() {
                     }
                 });
                 std::thread::spawn(|| {
-                    let s = newrecord_core::nvenc::support();
+                    let s = newrecord_core::encoder::support();
                     match &s.error {
-                        None => log::info!("GPU: {}; can record {}", s.gpu, s.codecs.join(", ")),
+                        None => log::info!("GPU: {}; can record {}{}", s.gpu, s.codecs.join(", "), if s.through_windows { " through Windows" } else { "" }),
                         Some(e) => log::warn!("can't record on this PC ({}): {e}", if s.gpu.is_empty() { "no GPU" } else { &s.gpu }),
                     }
                 });

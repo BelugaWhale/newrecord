@@ -5,7 +5,8 @@
 
 use crate::d3d::Gpu;
 use crate::mp4::{self, ClipWriter, TrackDef, TrackKind};
-use crate::nvenc::{Codec, EncoderConfig, NvEncoder, Packet, RateControl};
+use crate::encoder::Encoder;
+use crate::nvenc::{Codec, EncoderConfig, Packet, RateControl};
 use crate::recorder::VIDEO_TIMESCALE;
 use anyhow::{anyhow, bail, Context, Result};
 use serde::Deserialize;
@@ -305,7 +306,8 @@ fn draw(src: &Path, dst: &Path, from: f64, to: f64, art: &KeyArt) -> Result<f64>
     };
     (cfg.width, cfg.height, cfg.fps) = (v.width, v.height, v.fps);
     let dec = Decoder::open(&gpu, src, v.ten_bit)?;
-    let mut enc = NvEncoder::new(&gpu, cfg.clone())?;
+    let mut enc = Encoder::new(&gpu, cfg)?;
+    let cfg = enc.config().clone();
     let mut painter = Painter::new(&gpu, v.width, v.height, art.area)?;
 
     // The frame on screen at `from` is the first one; an edit list hides what comes before `from`.

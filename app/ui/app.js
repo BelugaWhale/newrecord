@@ -1251,9 +1251,26 @@ function setCodec(c){
   $('#codecNote').textContent = {h264: 'Plays everywhere: phones, Discord, any editor. The biggest files.',
     hevc: 'Smaller files at the same quality. Some phones and editors can\'t play it.',
     av1: 'About 40% smaller than H.264 at the same quality. Plays in browsers and Discord.'}[c]
-    + (S.info && S.info.av1_needs_extension ? ' AV1 needs Microsoft\'s free AV1 Video Extension (Microsoft Store).' : S.info && S.info.codecs.length && !canCodec('av1') ? ' AV1 needs an RTX 40 or newer.' : '');
+    + (S.info && S.info.av1_needs_extension ? ' AV1 needs Microsoft\'s free AV1 Video Extension (Microsoft Store).' : S.info && S.info.codecs.length && !canCodec('av1') ? ' AV1 needs an RTX 40, RX 7000, Intel Arc or newer.' : '');
 }
 $$('#codecSeg button').forEach(b => b.addEventListener('click', () => { setCodec(b.dataset.codec); $('#setNote').textContent = 'Not saved yet.'; }));
+/* A newer version: a line above the games ("Later" hides it for that version) and a button in Settings. */
+async function loadUpdate(){
+  let v; try { v = await invoke('update_check'); } catch (e){ return; }
+  if (!v) return;
+  const later = 'newrecord.later', about = $('#aboutUpd');
+  const go = async () => {
+    try { await invoke('open_update'); } catch (e){ toast('Could not open your browser.', 5000); return; }
+    $('#updText').innerHTML = '<b>Your browser is downloading it.</b> Open the file to update. Your games and settings stay.';
+    $('#updGo').hidden = true; $('#updNo').textContent = 'OK'; $('#upd').hidden = false;
+    toast('Your browser is downloading the update. Open the file to install it.', 6000);
+  };
+  $('#updText').innerHTML = `<b>newrecord ${esc(v)} is out.</b> You have ${esc(S.info ? S.info.version : 'an older version')}.`;
+  $('#upd').hidden = localStorage.getItem(later) === v;
+  about.hidden = false; about.firstElementChild.textContent = `Update to ${v}`;
+  $('#updGo').onclick = about.firstElementChild.onclick = go;
+  $('#updNo').onclick = () => { localStorage.setItem(later, v); $('#upd').hidden = true; };
+}
 async function loadInfo(){
   try { S.info = await invoke('app_info'); } catch (e){ return; }
   const i = S.info, bad = !i.codecs.length;
@@ -1261,7 +1278,7 @@ async function loadInfo(){
   $('#aboutGpu').textContent = i.gpu ? `Graphics card: ${i.gpu}${bad ? '' : ' · records ' + i.codecs.map(c => CODECS[c]).join(', ')}` : '';
   $$('.gpu-warn').forEach(w => {
     w.hidden = !bad;
-    w.innerHTML = bad ? `<b>newrecord can't record on this PC.</b> It needs an NVIDIA graphics card (GTX 900 or newer) with an up-to-date driver${i.gpu ? `. Found: ${esc(i.gpu)}` : ''}.` : '';
+    w.innerHTML = bad ? `<b>newrecord can't record on this PC.</b> It needs an NVIDIA (GTX 900 or newer), AMD or Intel graphics card with an up-to-date driver${i.gpu ? `. Found: ${esc(i.gpu)}` : ''}.` : '';
   });
   $$('#codecSeg button').forEach(b => { b.disabled = !canCodec(b.dataset.codec); b.title = b.disabled ? `Your graphics card can't record ${CODECS[b.dataset.codec]}` : ''; });
   if (S.settings) setCodec(codecOf(S.settings));
@@ -1330,6 +1347,7 @@ go('library');
   await loadSettings();
   await loadLibrary();
   poll();
-  loadInfo();
+  await loadInfo();
+  loadUpdate();
 })();
 document.fonts && document.fonts.ready.then(() => { moveInk(); if (G) layoutMarkers(); });

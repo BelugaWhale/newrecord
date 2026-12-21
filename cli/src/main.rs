@@ -1,5 +1,6 @@
 //! nrec: command-line test tool for the newrecord recording core.
 //!
+//!   nrec gpu                             the graphics card and the formats it records
 //!   nrec windows                         list windows (title, pid, size)
 //!   nrec record [--title TEXT | --pid N] [--icons] [--seconds N] [--out FILE] [--hevc | --av1] [--compact] [--bitrate KBPS] [--cq Q]
 //!               [--preset 1-7] [--bframes N] [--bref] [--lookahead N] [--no-saq] [--taq] [--multipass 0-2]
@@ -75,6 +76,10 @@ fn main() -> Result<()> {
         }
     }
     match args.first().map(|s| s.as_str()) {
+        Some("gpu") => {
+            let t = Instant::now();
+            println!("{:?} (checked in {} ms)", newrecord_core::encoder::support(), t.elapsed().as_millis());
+        }
         Some("windows") => {
             for w in league::list_windows() {
                 println!("{:>6}  {:>5}x{:<5} {}", w.pid, w.width, w.height, w.title);

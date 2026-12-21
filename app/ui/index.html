@@ -80,6 +80,7 @@
           <label class="search"><svg class="i"><use href="#i-search"/></svg><input id="q" type="search" placeholder="Search champion" aria-label="Search champion"></label>
         </div>
         <div class="gpu-warn" hidden></div>
+        <div class="upd" id="upd" role="status" hidden><p id="updText"></p><button class="btn primary" id="updGo" type="button">Update</button><button class="btn" id="updNo" type="button">Later</button></div>
         <div id="libList"></div>
       </div>
     </section>
@@ -257,6 +258,7 @@
           <div class="card about">
             <div class="ph"><span class="slash"></span><h4>About</h4><span class="rule"></span></div>
             <p class="note"><b id="aboutVer">newrecord</b><br><span id="aboutGpu"></span></p>
+            <p class="note" id="aboutUpd" hidden><button class="btn" type="button"></button></p>
             <p class="note">newrecord isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc.</p>
             <p class="note">Fonts: Big Shoulders Display, Montserrat and JetBrains Mono, under the SIL Open Font License 1.1.</p>
           </div>

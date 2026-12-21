@@ -1,6 +1,6 @@
 //! League's Live Client Data API (https://127.0.0.1:2999/liveclientdata/...), served by the game
 //! itself for local tools. Read-only HTTP; the certificate is Riot's self-signed local one, so
-//! certificate checks are relaxed for 127.0.0.1:2999 only.
+//! certificate checks are relaxed for 127.0.0.1 only.
 
 use crate::util::{now_hns, wide};
 use anyhow::{anyhow, Result};
@@ -9,10 +9,14 @@ use std::ffi::c_void;
 use windows::core::PCWSTR;
 use windows::Win32::Networking::WinHttp::*;
 
+const LOCAL: &str = "127.0.0.1";
+
 pub struct LocalApi {
     session: *mut c_void,
     connect: *mut c_void,
     secure: bool,
+    /// Riot's self-signed local certificate is accepted (127.0.0.1 only).
+    own_cert: bool,
     prefix: &'static str,
     /// Extra request header (the League client's Basic auth), without a trailing NUL.
     header: Option<Vec<u16>>,
@@ -22,17 +26,17 @@ unsafe impl Send for LocalApi {}
 
 impl LocalApi {
     pub fn new() -> Result<Self> {
-        Self::open(2999, true, "/liveclientdata/")
+        Self::open(LOCAL, 2999, true, "/liveclientdata/")
     }
 
     /// Plain HTTP to another local tool on 127.0.0.1 (e.g. ArenaSweats Desktop's overlay server).
     pub fn local_http(port: u16) -> Result<Self> {
-        Self::open(port, false, "/")
+        Self::open(LOCAL, port, false, "/")
     }
 
     /// HTTPS to the League client's local API (LCU) on 127.0.0.1:<port>, with its lockfile password.
     pub fn league_client(port: u16, password: &str) -> Result<Self> {
-        let mut api = Self::open(port, true, "/")?;
+        let mut api = Self::open(LOCAL, port, true, "/")?;
         let auth = format!("Authorization: Basic {}", crate::util::base64(format!("riot:{password}").as_bytes()));
         api.header = Some(auth.encode_utf16().collect());
         unsafe {
@@ -41,21 +45,31 @@ impl LocalApi {
         Ok(api)
     }
 
-    fn open(port: u16, secure: bool, prefix: &'static str) -> Result<Self> {
+    /// GitHub's public API, for the update check: a website like any other, its certificate checked.
+    pub(crate) fn github() -> Result<Self> {
+        let mut api = Self::open("api.github.com", 443, true, "/")?;
+        api.header = Some("Accept: application/vnd.github+json".encode_utf16().collect());
+        unsafe {
+            let _ = WinHttpSetTimeouts(api.session, 5000, 5000, 5000, 10000);
+        }
+        Ok(api)
+    }
+
+    fn open(host: &str, port: u16, secure: bool, prefix: &'static str) -> Result<Self> {
         unsafe {
             let agent = wide("newrecord");
-            let session = WinHttpOpen(PCWSTR(agent.as_ptr()), WINHTTP_ACCESS_TYPE_NO_PROXY, PCWSTR::null(), PCWSTR::null(), 0);
+            let session = WinHttpOpen(PCWSTR(agent.as_ptr()), if host == LOCAL { WINHTTP_ACCESS_TYPE_NO_PROXY } else { WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY }, PCWSTR::null(), PCWSTR::null(), 0);
             if session.is_null() {
                 return Err(anyhow!("WinHttpOpen failed"));
             }
             let _ = WinHttpSetTimeouts(session, 1000, 1000, 1000, 2000);
-            let host = wide("127.0.0.1");
-            let connect = WinHttpConnect(session, PCWSTR(host.as_ptr()), port, 0);
+            let name = wide(host);
+            let connect = WinHttpConnect(session, PCWSTR(name.as_ptr()), port, 0);
             if connect.is_null() {
                 let _ = WinHttpCloseHandle(session);
                 return Err(anyhow!("WinHttpConnect failed"));
             }
-            Ok(Self { session, connect, secure, prefix, header: None })
+            Ok(Self { session, connect, secure, own_cert: secure && host == LOCAL, prefix, header: None })
         }
     }
 
@@ -80,7 +94,7 @@ impl LocalApi {
             }
             let flags: u32 = SECURITY_FLAG_IGNORE_UNKNOWN_CA | SECURITY_FLAG_IGNORE_CERT_CN_INVALID | SECURITY_FLAG_IGNORE_CERT_DATE_INVALID | SECURITY_FLAG_IGNORE_CERT_WRONG_USAGE;
             let r = (|| -> Result<Vec<u8>> {
-                if self.secure {
+                if self.own_cert {
                     WinHttpSetOption(Some(req), WINHTTP_OPTION_SECURITY_FLAGS, Some(&flags.to_le_bytes()))?;
                 }
                 if let Some(h) = &self.header {
